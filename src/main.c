@@ -10722,6 +10722,7 @@ int main(int argc, char *argv[])
 		}
 		else if (!strcmp(argv[i], "--kb-ss-user")) shot_kb_ss_user = 1;
 		else if (!strcmp(argv[i], "--kb-link")) shot_kb_link = 1;
+		else if (!strcmp(argv[i], "--kb-collect") && i + 1 < argc) shot_kb_collect = atoi(argv[++i]);
 		else if (!strcmp(argv[i], "--kb-secret") && i + 1 < argc) {
 			i++;
 			shot_kb_secret = !strcmp(argv[i], "typed") ? KB_SHOT_TYPED

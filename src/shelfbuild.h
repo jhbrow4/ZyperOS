@@ -192,6 +192,15 @@ void shelf_album_counted(int n, int deleted);
  * picture at the last read, on the home or turned off it (Home Systems' row) */
 int shelf_shots_at(const app *a);
 bool shelf_shots_have(void);
+/* Whether shelf `s` is a collection's own place on the home (coll_home) */
+bool shelf_is_pin(const app *a, int s);
+/* The collection shelf `s` is the own place of, or -1 */
+int shelf_pin_coll(const app *a, int s);
+/* The home's cursor put on the place with this tag (coll_home_tag); false,
+ * and where it was, when the home has none */
+bool shelf_pin_land(app *a, const char *tag);
+/* How many games on the shelves a filter (coll_filter) finds */
+int shelf_filter_count(const app *a, const char *filter);
 /* The Collections shelf's index, or -1 when the home has none */
 int shelf_coll_at(const app *a);
 /* Recents' (src/homesys.h), the same */

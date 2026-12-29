@@ -10968,6 +10968,37 @@ Host shots: `home-collections`, `shelf-collections`, `shelf-collection-in`,
 `collect-page-none` (tools/i18n-shots.py), with `--info-collect`,
 `--collect-page K` and `--collect-delete`.
 
+**A filter** (2026-12-27). A collection can fill itself: a line `#match:
+kart, -demo` in its file puts every game in it whose name has one of the
+words, and one copied to the card later. EmulationStation in Batocera does
+the same as a "dynamic collection": a text, with a comma for "or". Here a word
+matches from its start (Search Games' rule for its best finds), so `sonic`
+does not find Supersonic; several words are found together; `-` before a word
+leaves out what it finds. Titles and file names are folded one time for all
+filters (`sr_fold`), as a card can have thirty thousand games. Remove from
+Collection on a game the filter found writes `#without:` and its path. The
+three notes start with #, so an older ZyperOS, MinUI and NextUI keep them and
+read the rest.
+
+**A place of its own on the home** (2026-12-27). `#home` takes a collection
+out of the Collections shelf and gives it a card on the home, after the groups
+and before the first system, A to Z: a flat shelf of its games, as Favorites
+is, in the order of its list and then of its filter. Its menu is the one in a
+collection. Its picture is `Collections/<name>.png`, fitted whole into the
+cell with the air ZyperOS's own drawings have; none, and it wears
+Collections'. Rename takes the picture along. 8 at most (`COLL_PINS`), as each
+takes one of the home's 48 shelves. ZyperOS brings no pictures for them.
+
+**In the menus.** After View, **Filter** (its words, or None; A opens the
+keyboard) and **Show on Home** (On, Off; the cursor goes with the collection).
+Home Systems has them in a part of its own between two rules, before the
+systems: **Smart Collections**, On with any on, which turns all of them; each
+collection with a filter or a place on the home, Left or Right turning it and
+A opening its page (Show on Home, Delete); and **New Smart Collection**: the
+keyboard for the words, which come back with a message while they find
+nothing, then the keyboard for a name with the number of games found over it.
+The home stands on the new place.
+
 ### 11.57 The Video view
 *(metior on the Discord asked for a video-centered layout. My pick in the
 Library lab, 2026-11-19: the snap starts at once, and after 2 s at rest the

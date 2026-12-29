@@ -28,6 +28,7 @@
 #include "pminstall.h"
 #include "portzip_run.h"
 #include "savedlib.h"
+#include "search.h"     /* sr_fold */
 #include "shelf_draw.h"   /* no_games */
 #include "shelfdir.h"
 #include "album_read.h"
@@ -621,24 +622,131 @@ static bool coll_resolve(const app *a, const char *folder, const char *file, int
 	return false;
 }
 
-/* Collection c's games on the shelves, into items and owner (up to max), in
- * its list's order, each once; how many */
-static int coll_gather(const app *a, int c, game_entry *items, int *owner, int max)
+/* What each collection's filter finds (coll_filter): bit c of a game's word,
+ * by its shelf's first place and its own in it. Every game's name folded one
+ * time for all of them: a card can have thirty thousand. NULL with no filter
+ * on the card, or no memory. */
+typedef struct {
+	uint64_t *in;
+	int at[CFG_MAX_SYSTEMS];
+} coll_found;
+_Static_assert(COLL_MAX <= 64, "a bit a collection");
+
+static coll_found coll_find_all(const app *a)
+{
+	coll_found f = { 0 };
+	int total = 0, nf = 0, with[COLL_MAX];
+
+	for (int c = 0; c < coll_count(); c++)
+		if (coll_filter_words(coll_filter(c))) with[nf++] = c;
+	for (int si = 0; si < sys_kept(a); si++) {
+		f.at[si] = total;
+		if (!a->view[si].owner && !is_mp4(&a->sys.systems[si])) total += sys_games_c(&a->view[si])->count;
+	}
+	if (!nf || !total || !(f.in = calloc((size_t)total, sizeof *f.in))) return f;
+	for (int si = 0; si < sys_kept(a); si++) {
+		const system_cfg *sc = &a->sys.systems[si];
+		const game_list *gl;
+
+		if (a->view[si].owner || is_mp4(sc)) continue;
+		gl = sys_games_c(&a->view[si]);
+		for (int k = 0; k < gl->count; k++) {
+			const game_entry *g = &gl->items[k];
+			char title[sizeof g->title * 2], name[sizeof g->name * 2];
+
+			if (g->folder) continue;
+			sr_fold(g->title, title, sizeof title);
+			sr_fold(g->name, name, sizeof name);
+			for (int w = 0; w < nf; w++)
+				if (coll_matches(with[w], title, name) &&
+				    !coll_without(with[w], game_system_folder(sc, g), g->file))
+					f.in[f.at[si] + k] |= (uint64_t)1 << with[w];
+		}
+	}
+	return f;
+}
+
+/* A shelf went in at `at` (shelf_insert) after `f` was made */
+static void coll_found_shift(coll_found *f, int at)
+{
+	memmove(&f->at[at + 1], &f->at[at], (size_t)(CFG_MAX_SYSTEMS - 1 - at) * sizeof f->at[0]);
+}
+
+static bool coll_found_in(const coll_found *f, int c, int si, int k)
+{
+	return f->in && (f->in[f->at[si] + k] >> c & 1);
+}
+
+/* Collection c's games on the shelves, into new lists: its list's own in
+ * their order, then what its filter finds, by the home's order of the
+ * systems; each once. How many, and 0 with nothing made. */
+static int coll_gather(const app *a, int c, const coll_found *f, game_entry **items_out, int **owner_out)
 {
 	char folder[COLL_LINE], file[COLL_LINE];
-	int n = 0, si, k, j;
+	game_entry *items = NULL;
+	int *owner = NULL, want = 0, n = 0, listed, si, k, j;
 
-	for (int l = 0; l < coll_lines(c) && (!items || n < max); l++) {
+	*items_out = NULL;
+	*owner_out = NULL;
+	for (si = 0; f->in && si < sys_kept(a); si++)
+		if (!a->view[si].owner && !is_mp4(&a->sys.systems[si]))
+			for (k = 0; k < sys_games_c(&a->view[si])->count; k++) want += coll_found_in(f, c, si, k);
+	want += coll_games(c);
+	if (!want) return 0;
+	items = calloc((size_t)want, sizeof *items);
+	owner = calloc((size_t)want, sizeof *owner);
+	if (!items || !owner) { free(items); free(owner); return 0; }
+	for (int l = 0; l < coll_lines(c); l++) {
 		if (!coll_game(c, l, folder, sizeof folder, file, sizeof file) ||
 		    !coll_resolve(a, folder, file, &si, &k))
 			continue;
-		if (!items) { n++; continue; }
 		for (j = 0; j < n; j++)
 			if (owner[j] == si && !strcmp(items[j].file, file)) break;
 		if (j < n) continue;                       /* a list naming it twice */
 		items[n] = sys_games_c(&a->view[si])->items[k];
 		items[n].added = l;
 		owner[n++] = si;
+	}
+	listed = n;
+	for (si = 0; f->in && si < sys_kept(a); si++) {
+		const game_list *gl = sys_games_c(&a->view[si]);
+
+		if (a->view[si].owner || is_mp4(&a->sys.systems[si])) continue;
+		for (k = 0; k < gl->count; k++) {
+			if (!coll_found_in(f, c, si, k)) continue;
+			for (j = 0; j < listed; j++)
+				if (owner[j] == si && !strcmp(items[j].file, gl->items[k].file)) break;
+			if (j < listed) continue;
+			items[n] = gl->items[k];
+			items[n].added = COLL_LINES + n;
+			owner[n++] = si;
+		}
+	}
+	if (!n) { free(items); free(owner); return 0; }
+	*items_out = items;
+	*owner_out = owner;
+	return n;
+}
+
+int shelf_filter_count(const app *a, const char *filter)
+{
+	int n = 0;
+
+	if (!coll_filter_words(filter)) return 0;
+	coll_draft(filter);
+	for (int si = 0; si < sys_kept(a); si++) {
+		const game_list *gl;
+
+		if (a->view[si].owner || is_mp4(&a->sys.systems[si])) continue;
+		gl = sys_games_c(&a->view[si]);
+		for (int k = 0; k < gl->count; k++) {
+			char title[LIB_NAME * 2], name[LIB_NAME * 2];
+
+			if (gl->items[k].folder) continue;
+			sr_fold(gl->items[k].title, title, sizeof title);
+			sr_fold(gl->items[k].name, name, sizeof name);
+			n += coll_matches(COLL_DRAFT, title, name);
+		}
 	}
 	return n;
 }
@@ -669,7 +777,7 @@ int shelf_coll_games(void)
 	return g_coll_games;
 }
 
-static int coll_count_games(const app *a)
+static int coll_count_games(const app *a, const coll_found *f)
 {
 	char folder[COLL_LINE], file[COLL_LINE];
 	int at[CFG_MAX_SYSTEMS + 1], total = 0, n = 0, si, k;
@@ -680,29 +788,36 @@ static int coll_count_games(const app *a)
 		total += sys_games_c(&a->view[si])->count;
 	}
 	if (!(seen = calloc((size_t)(total ? total : 1), 1))) return 0;
-	for (int c = 0; c < coll_count(); c++)
+	for (int c = 0; c < coll_count(); c++) {
+		if (coll_home(c, NULL, 0)) continue;      /* counted on its own place */
 		for (int l = 0; l < coll_lines(c); l++)
 			if (coll_game(c, l, folder, sizeof folder, file, sizeof file) &&
-			    coll_resolve(a, folder, file, &si, &k) && si < CFG_MAX_SYSTEMS && !seen[at[si] + k]) {
-				seen[at[si] + k] = 1;
-				n++;
-			}
+			    coll_resolve(a, folder, file, &si, &k)) seen[at[si] + k] = 1;
+		for (si = 0; f->in && si < sys_kept(a); si++)
+			if (!a->view[si].owner && !is_mp4(&a->sys.systems[si]))
+				for (k = 0; k < sys_games_c(&a->view[si])->count; k++)
+					if (coll_found_in(f, c, si, k)) seen[at[si] + k] = 1;
+	}
+	for (k = 0; k < total; k++) n += seen[k];
 	free(seen);
 	return n;
 }
 
 /* The top's entries, a folder card a collection with a game here, into a
  * new list; how many, or -1 with no memory */
-static int coll_top(const app *a, int self, game_entry **items_out, int **owner_out)
+static int coll_top(const app *a, int self, const coll_found *f, game_entry **items_out, int **owner_out)
 {
 	game_entry *items = calloc(COLL_MAX, sizeof *items);
 	int *owner = calloc(COLL_MAX, sizeof *owner), n = 0;
 
 	if (!items || !owner) { free(items); free(owner); return -1; }
 	for (int c = 0; c < coll_count(); c++) {
-		int games = coll_gather(a, c, NULL, NULL, COLL_LINES);
+		game_entry *in;
+		int *whose, games = coll_home(c, NULL, 0) ? 0 : coll_gather(a, c, f, &in, &whose);
 
 		if (!games) continue;
+		free(in);
+		free(whose);
 		snprintf(items[n].name, sizeof items[n].name, "%s", coll_name(c));
 		snprintf(items[n].title, sizeof items[n].title, "%s", coll_name(c));
 		snprintf(items[n].file, sizeof items[n].file, "%s", coll_name(c));
@@ -718,7 +833,7 @@ static int coll_top(const app *a, int self, game_entry **items_out, int **owner_
 /* Build the Collections shelf, at its top: after Favorites and Recents,
  * first when there are neither; none with no collection that has a game on
  * the shelves, as an empty Favorites shows none */
-static void build_collections_shelf(app *a)
+static void build_coll_folders(app *a, coll_found *f)
 {
 	game_entry *items;
 	int *owner, n, at, fav, rec;
@@ -731,26 +846,117 @@ static void build_collections_shelf(app *a)
 	fav = group_at(a, HOMESYS_FAV);
 	rec = group_at(a, HOMESYS_RECENT);
 	at = (fav > rec ? fav : rec) + 1;
-	if ((n = coll_top(a, at, &items, &owner)) <= 0) {
+	if ((n = coll_top(a, at, f, &items, &owner)) <= 0) {
 		if (n == 0) { free(items); free(owner); }
 		fprintf(stderr, "scan: %-16s none with a game on the shelves (%d list%s)\n", "Collections",
 		        coll_count(), coll_count() == 1 ? "" : "s");
 		return;
 	}
+	g_coll_games = coll_count_games(a, f);
 	shelf_insert(a, at);
+	coll_found_shift(f, at);
 	if (!group_fill(a, at, T(S_LIBRARY_COLLECTIONS), HOMESYS_COLL, "COLLECTIONS.png", items, owner, n))
 		return;
 	a->view[at].nfold = n;
 	a->view[at].sort = SORT_LIST;
-	g_coll_games = coll_count_games(a);
 	fprintf(stderr, "scan: %-16s %d collection%s, %d game%s\n", "Collections", n, n == 1 ? "" : "s",
 	        g_coll_games, g_coll_games == 1 ? "" : "s");
 }
 
+/* The place on the home of each collection that has its own (coll_home), in
+ * A to Z after the groups and before the first system: a flat shelf of its games, as
+ * Favorites is, with its own name and picture (home_custom_art). In its list's
+ * order as it ships, which Sort By changes. */
+bool shelf_is_pin(const app *a, int s)
+{
+	return s >= 0 && s < a->sys.count && a->view[s].owner && a->sys.systems[s].tag[0] == COLL_PIN_TAG;
+}
+
+int shelf_pin_coll(const app *a, int s)
+{
+	char tag[8];
+
+	for (int c = 0; shelf_is_pin(a, s) && c < coll_count(); c++) {
+		coll_home_tag(c, tag, sizeof tag);
+		if (!strcmp(tag, a->sys.systems[s].tag)) return c;
+	}
+	return -1;
+}
+
+bool shelf_pin_land(app *a, const char *tag)
+{
+	int at = group_at(a, tag);
+
+	if (at < 0) return false;
+	a->sys_cursor = at;
+	a->tint = a->sys.systems[at].accent;
+	home_reset(&a->home, at, a->sys.count, plat_now_ms());
+	return true;
+}
+
+static void build_pins(app *a, coll_found *f)
+{
+	static const char *const groups[] = { HOMESYS_FAV, HOMESYS_RECENT, HOMESYS_COLL, HOMESYS_SHOT };
+	int at = 0, pins = 0;
+
+	home_custom_clear();
+	for (int g = 0; g < 4; g++) {
+		int i = group_at(a, groups[g]);
+
+		if (i >= at) at = i + 1;
+	}
+	for (int c = 0; c < coll_count() && pins < COLL_PINS; c++) {
+		char name[CFG_STR], tag[sizeof a->sys.systems[0].tag], pic[800];
+		game_entry *items;
+		int *owner, n;
+
+		if (!coll_home(c, name, sizeof name)) continue;
+		coll_home_tag(c, tag, sizeof tag);
+		if (!homesys_shown(tag)) continue;
+		if (sys_kept(a) >= CFG_MAX_SYSTEMS || group_at(a, tag) >= 0) {
+			fprintf(stderr, "scan: no room on the home for %s\n", name);
+			continue;
+		}
+		if (!(n = coll_gather(a, c, f, &items, &owner))) continue;
+		shelf_insert(a, at);
+		coll_found_shift(f, at);
+		for (int i = 0; i < n; i++)
+			if (owner[i] >= at) owner[i]++;
+		if (!group_fill(a, at, name, tag, "COLLECTIONS.png", items, owner, n)) return;
+		a->view[at].sort = SORT_LIST;
+		if (coll_picture(c, pic, sizeof pic) && access(pic, R_OK) == 0) home_custom_art(tag, pic);
+		fprintf(stderr, "scan: %-16s %d game%s, a place of its own\n", name, n, n == 1 ? "" : "s");
+		at++;
+		pins++;
+	}
+}
+
+static void drop_pins(app *a)
+{
+	for (int i = a->sys.count - 1; i >= 0; i--)
+		if (shelf_is_pin(a, i)) {
+			char tag[sizeof a->sys.systems[0].tag];
+
+			snprintf(tag, sizeof tag, "%s", a->sys.systems[i].tag);
+			group_drop(a, tag);
+		}
+}
+
+static void build_collections_shelf(app *a)
+{
+	coll_found f = coll_find_all(a);
+
+	build_coll_folders(a, &f);
+	build_pins(a, &f);
+	free(f.in);
+}
+
 static void drop_collections_shelf(app *a)
 {
-	int at = group_at(a, HOMESYS_COLL);
+	int at;
 
+	drop_pins(a);
+	at = group_at(a, HOMESYS_COLL);
 	if (at >= 0) {
 		a->view[at].nfold = 0;
 		a->view[at].dir[0] = '\0';
@@ -767,16 +973,20 @@ bool shelf_coll_show(app *a, int s, const char *dir)
 
 	if (s != group_at(a, HOMESYS_COLL)) return false;
 	if (c >= 0) {
-		int want = coll_gather(a, c, NULL, NULL, COLL_LINES);
+		coll_found f = coll_find_all(a);
 
-		if (want > 0 && (items = calloc((size_t)want, sizeof *items)) &&
-		    (owner = calloc((size_t)want, sizeof *owner)))
-			n = coll_gather(a, c, items, owner, want);
-		else { free(items); free(owner); items = NULL; owner = NULL; }
+		n = coll_gather(a, c, &f, &items, &owner);
+		free(f.in);
 	}
 	/* Its top: asked for, or the collection went (deleted, emptied) */
 	inside = n > 0;
-	if (!inside && (n = coll_top(a, s, &items, &owner)) < 0) return false;
+	if (!inside) {
+		coll_found f = coll_find_all(a);
+
+		n = coll_top(a, s, &f, &items, &owner);
+		free(f.in);
+		if (n < 0) return false;
+	}
 	for (i = 0; v->tex && i < v->list.count; i++)
 		if (v->tex[i]) SDL_DestroyTexture(v->tex[i]);
 	free(v->tex); free(v->tw); free(v->th); free(v->cb);
@@ -812,6 +1022,10 @@ typedef struct {
 	bool had;
 	int sort, cursor;
 	char dir[COLL_NAME], tag[16], file[LIB_PATH];
+	/* and each section's of its own (build_pins) */
+	int npin;
+	char pin[COLL_PINS][8];
+	group_keep pins[COLL_PINS];
 } coll_keep;
 
 static void coll_note(const app *a, coll_keep *k)
@@ -820,6 +1034,12 @@ static void coll_note(const app *a, coll_keep *k)
 	const sysview *v;
 
 	memset(k, 0, sizeof *k);
+	for (int i = 0; i < a->sys.count && k->npin < COLL_PINS; i++)
+		if (shelf_is_pin(a, i)) {
+			snprintf(k->pin[k->npin], sizeof k->pin[0], "%s", a->sys.systems[i].tag);
+			group_note(a, k->pin[k->npin], &k->pins[k->npin]);
+			k->npin++;
+		}
 	if (at < 0) return;
 	v = &a->view[at];
 	k->had = true;
@@ -837,6 +1057,7 @@ static void coll_put_back(app *a, const coll_keep *k)
 	int at = group_at(a, HOMESYS_COLL), c = -1;
 	sysview *v;
 
+	for (int i = 0; i < k->npin; i++) group_put_back(a, k->pin[i], &k->pins[i]);
 	if (at < 0) return;
 	v = &a->view[at];
 	if (k->had) v->sort = k->sort;
