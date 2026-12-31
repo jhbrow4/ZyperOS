@@ -1481,7 +1481,7 @@ system's core. MENU on the shelf, headed by the collection's name:
 | **Delete Collection** | asks first, the cursor on **Cancel**. The list goes; its games stay on the card |
 
 **A filter** makes a smart collection. It fills by itself, with every game that has a word in its name: `zelda` for
-one series, `mario, yoshi` for two. A comma means "or", and a word with `-` before it leaves games
+one series, `mario, yoshi` for two. It finds games only, never an app. A comma means "or", and a word with `-` before it leaves games
 out: `mario, -kart` is every Mario game but the kart ones. A word matches from its start, so `sonic`
 does not find Supersonic; case and accents do not count. A game you copy to the card later joins by
 itself. Remove from Collection takes out one game the filter found, and Add to Collection puts in
@@ -1491,7 +1491,7 @@ one it did not.
 part of their own, before the systems. **New Smart Collection** asks for the words, then a name: the
 keyboard says how many games were found. The home then shows the collection next to Collections,
 before the first system. **Smart Collections** turns all of them on or off, and Left or Right on one
-turns that one. A on one opens its page, with **Show on Home** and **Delete Smart Collection**. Up to 8
+turns that one. One that is off is a folder in Collections again. A on one opens its page, with **Show on Home** and **Delete Smart Collection**. Up to 8
 collections can be on the home. A collection's picture is `Collections/<name>.png` on the card, a PNG of
 any size you put there yourself; without one it wears the picture of Collections.
 

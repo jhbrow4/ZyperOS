@@ -225,11 +225,24 @@ int main(void)
 		   "its filter changed, its name on the home, its games and its other notes kept");
 		ck(coll_set(i, "", false) && !coll_filter(i)[0] && !coll_home(i, NULL, 0) && !takes(i, "Quest", "x") &&
 		   coll_games(i) == 2, "both taken off, its games kept");
-		coll_set(i, "quest", true);
+		ck(coll_set(i, "quest", true) && coll_home(i, name, sizeof name) && !strcmp(name, "Quests") &&
+		   !strstr(slurp("My Quest Games.txt"), "home-off"), "on again, with the name it had there");
 		coll_home_tag(i, tag, sizeof tag);
 		i = coll_rename(i, "Adventures");
 		coll_home_tag(i, tag2, sizeof tag2);
 		ck(i >= 0 && slurp("Adventures.png") && !slurp("My Quest Games.png"), "renamed, its picture with it");
+		put("Two.png", "two");
+		put("Two Two.txt", "#home\n/Roms/NES/a.nes\n");
+		put("Two Two.png", "its own");
+		coll_load(g_card);
+		ck(coll_rename(coll_find("Two Two"), "Two") >= 0 && !strcmp(slurp("Two.png"), "two") &&
+		   !strcmp(slurp("Two Two.png"), "its own"), "renamed onto another picture's name, both pictures kept");
+		ck(coll_rename(coll_find("Adventures"), "ADVENTURES") >= 0 && slurp("ADVENTURES.png"),
+		   "in other case, its picture with it");
+		coll_rename(coll_find("ADVENTURES"), "Adventures");
+		coll_delete(coll_find("Two"));
+		i = coll_find("Adventures");
+		coll_home_tag(i, tag2, sizeof tag2);
 		ck(tag[0] == COLL_PIN_TAG && strlen(tag) == 7 && strcmp(tag, tag2), "another name, another tag");
 		i = coll_find("Puzzles");
 		ck(coll_home(i, name, sizeof name) && !strcmp(name, "Puzzles") && !coll_filter(i)[0] &&

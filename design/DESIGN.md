@@ -10982,20 +10982,33 @@ three notes start with #, so an older ZyperOS, MinUI and NextUI keep them and
 read the rest.
 
 **A place of its own on the home** (2026-12-27). `#home` takes a collection
-out of the Collections shelf and gives it a card on the home, after the groups
-and before the first system, A to Z: a flat shelf of its games, as Favorites
+out of the Collections shelf and gives it a card on the home, after Favorites,
+Recents and Collections, before All Games and the first system (Apps, MP4 and
+Album stay at the end), A to Z: a flat shelf of its games, as Favorites
 is, in the order of its list and then of its filter. Its menu is the one in a
 collection. Its picture is `Collections/<name>.png`, fitted whole into the
 cell with the air ZyperOS's own drawings have; none, and it wears
-Collections'. Rename takes the picture along. 8 at most (`COLL_PINS`), as each
-takes one of the home's 48 shelves. ZyperOS brings no pictures for them.
+Collections'. Rename takes the picture along, but never over another picture
+that has the new name: both stay, and the collection wears the one of its name.
+8 at most (`COLL_PINS`), as each takes one of the home's 48 shelves. ZyperOS
+brings no pictures for them.
+
+Its games are places, as All Games' are (11.88, `sysview.ref`): a game of 1,120
+bytes is never copied, and one on eight places costs 32 bytes on each. They
+follow their systems' games when those move (`allgames_follow`). A filter
+finds what All Games lists: never an app, the store's entry, Splore or
+PortMaster itself.
 
 **In the menus.** After View, **Filter** (its words, or None; A opens the
 keyboard) and **Show on Home** (On, Off; the cursor goes with the collection).
 Home Systems has them in a part of its own between two rules, before the
 systems: **Smart Collections**, On with any on, which turns all of them; each
 collection with a filter or a place on the home, Left or Right turning it and
-A opening its page (Show on Home, Delete); and **New Smart Collection**: the
+A opening its page (Show on Home, Delete). Off is the menu's Show on Home Off
+(`#home` taken out of the file; a name of its own there waits as
+`#home-off: X`): the collection is a folder on Collections
+again and gives its place back to another. A card that cannot be written says so,
+once for the switch of all; and **New Smart Collection**: the
 keyboard for the words, which come back with a message while they find
 nothing, then the keyboard for a name with the number of games found over it.
 The home stands on the new place.

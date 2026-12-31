@@ -61,7 +61,7 @@ static void hs_read(homesys_page *pg)
 		pg->pins[p] = pg->pin[p];
 		pg->pin_tags[p] = pg->pin_tag[p];
 		pg->pin_coll[p] = c;
-		pg->pin_on[p] = home && homesys_shown(pg->pin_tag[p]);
+		pg->pin_on[p] = home;
 		pg->n_pins++;
 	}
 }
@@ -99,43 +99,55 @@ static void hs_turn(homesys_page *pg, const char *id)
 	pg->changed = true;
 }
 
-/* Smart collection `p` on the home or off it. One with no place there is
- * given one: false with 8 there already, or a card that did not take it. */
-static bool hs_smart_turn(homesys_page *pg, int p, bool on)
+/* Smart collection `p` on the home or off it, as its own menu's Show on Home
+ * turns it (collect_home_turn): off, it gives its place back and is a folder
+ * on Collections. What to say when it stayed as it was, or S_COUNT: the home
+ * has COLL_PINS there already, or the card did not take it. */
+static str_id hs_smart_turn(homesys_page *pg, int p, bool on)
 {
 	int c = pg->pin_coll[p], pins = 0;
 	char filter[COLL_FILTER];
 
-	if (on == pg->pin_on[p]) return true;
-	if (on && !coll_home(c, NULL, 0)) {
-		for (int i = 0; i < coll_count(); i++) pins += coll_home(i, NULL, 0);
-		if (pins >= COLL_PINS) return false;
-		snprintf(filter, sizeof filter, "%s", coll_filter(c));
-		if (!coll_set(c, filter, true)) return false;
+	if (on == pg->pin_on[p]) return S_COUNT;
+	for (int i = 0; i < coll_count(); i++) pins += coll_home(i, NULL, 0);
+	if (on && pins >= COLL_PINS) return S_COLLECT_HOME_FULL;
+	snprintf(filter, sizeof filter, "%s", coll_filter(c));
+	if (!coll_set(c, filter, on)) {
+		fprintf(stderr, "home: the card did not take %s's place\n", coll_name(c));
+		return S_COLLECT_FAILED;
 	}
-	if (on != homesys_shown(pg->pin_tag[p])) hs_turn(pg, pg->pin_tag[p]);
+	fprintf(stderr, "home: %s %s\n", coll_name(c), on ? "on" : "off");
 	pg->pin_on[p] = on;
 	pg->changed = true;
-	return true;
+	return S_COUNT;
+}
+
+static void hs_smart_say(app *a, str_id why)
+{
+	if (why == S_COUNT) return;
+	uisound_play(DS_SOUND_DENY);
+	result_message(a, T(S_COLLECT_SMART), T(why));
 }
 
 static void hs_smart_one(app *a, homesys_page *pg, int p)
 {
-	int pins = 0;
-
-	if (hs_smart_turn(pg, p, !pg->pin_on[p])) return;
-	for (int i = 0; i < coll_count(); i++) pins += coll_home(i, NULL, 0);
-	uisound_play(DS_SOUND_DENY);
-	result_message(a, T(S_COLLECT_SMART), T(pins >= COLL_PINS ? S_COLLECT_HOME_FULL : S_COLLECT_FAILED));
+	hs_smart_say(a, hs_smart_turn(pg, p, !pg->pin_on[p]));
 }
 
-/* All of them off with any on, or on, as many as the home has places for */
-static void hs_smart_all(homesys_page *pg)
+/* All of them off with any on, or on, as many as the home has places for.
+ * One message for them all: the card that did not take one first */
+static void hs_smart_all(app *a, homesys_page *pg)
 {
+	str_id why = S_COUNT;
 	bool any = false;
 
 	for (int p = 0; p < pg->n_pins; p++) any |= pg->pin_on[p];
-	for (int p = 0; p < pg->n_pins; p++) hs_smart_turn(pg, p, !any);
+	for (int p = 0; p < pg->n_pins; p++) {
+		str_id w = hs_smart_turn(pg, p, !any);
+
+		if (w != S_COUNT && why != S_COLLECT_FAILED) why = w;
+	}
+	hs_smart_say(a, why);
 }
 
 /* A smart collection's page, A on its row: on the home or not, and Delete, so
@@ -199,7 +211,7 @@ static menu_result hs_key(app *a, void *ctx, in_button key, int sel)
 		return MENU_DONE;
 	}
 	if (!strcmp(ids[sel], HS_SMART)) {
-		hs_smart_all(pg);
+		hs_smart_all(a, pg);
 		return MENU_STAY;
 	}
 	for (int p = 0; p < pg->n_pins; p++) {

@@ -552,6 +552,7 @@ bool coll_set(int i, const char *filter, bool home)
 {
 	char match[COLL_FILTER + 16];
 	const char *put[2], *v;
+	char was[COLL_LINE + 16] = "";
 	coll *c, next;
 	int n = 0;
 	bool ok = true;
@@ -563,11 +564,16 @@ bool coll_set(int i, const char *filter, bool home)
 	next.n = next.cap = next.nterm = next.nwant = 0;
 	snprintf(match, sizeof match, "#match: %s", filter);
 	if (filter[0]) put[n++] = match;
-	/* A name of its own there ("#home: X") stays as it was written */
-	if (home) put[n++] = note_at(c, "home", &v) >= 0 ? c->line[note_at(c, "home", &v)] : "#home";
+	/* A name of its own there ("#home: X") stays as it was written, and is
+	 * kept while the collection is off the home ("#home-off: X") */
+	if (note_at(c, "home", &v) >= 0 ? *v : note_at(c, "home-off", &v) >= 0)
+		snprintf(was, sizeof was, home ? "#home: %s" : "#home-off: %s", v);
+	if (was[0]) put[n++] = was;
+	else if (home) put[n++] = "#home";
 	for (int k = 0; ok && k < n; k++) ok = push_line(&next, put[k], strlen(put[k]));
 	for (int k = 0; ok && k < c->n; k++)
-		if (!is_note(c->line[k], "match", &v) && !is_note(c->line[k], "home", &v))
+		if (!is_note(c->line[k], "match", &v) && !is_note(c->line[k], "home", &v) &&
+		    !is_note(c->line[k], "home-off", &v))
 			ok = push_line(&next, c->line[k], strlen(c->line[k]));
 	if (!ok || !write_list(&next)) {
 		coll_drop(&next);
@@ -599,6 +605,7 @@ bool coll_leave_out(int i, const char *folder, const char *file)
 int coll_rename(int i, const char *name)
 {
 	char t[COLL_NAME], from[800], to[800];
+	struct stat its, there;
 	coll renamed;
 
 	if (i < 0 || i >= g_n || coll_name_check(name, i) != COLL_NAME_OK) return -1;
@@ -609,12 +616,17 @@ int coll_rename(int i, const char *name)
 	memcpy(renamed.name, t, sizeof renamed.name);
 	if (!file_path(&g_coll[i], from, sizeof from) || !file_path(&renamed, to, sizeof to)) return -1;
 	if (rename(from, to) != 0) return -1;
-	/* Its picture goes with it; one that cannot stays where it was, and the
-	 * collection wears Collections' */
-	if (coll_picture(i, from, sizeof from) &&
-	    snprintf(to, sizeof to, "%s/%s/%s.png", g_card, COLL_DIR, t) < (int)sizeof to &&
-	    rename(from, to) != 0 && errno != ENOENT)
-		fprintf(stderr, "coll: the picture of %s stays: %s\n", t, strerror(errno));
+	/* Its picture goes with it, but never over another that has the new name
+	 * already: both stay, and the collection wears the one of its name. The
+	 * same file under both names is its own, in other case. One the card did
+	 * not rename stays too, and the collection wears Collections' */
+	if (coll_picture(i, from, sizeof from) && stat(from, &its) == 0 &&
+	    snprintf(to, sizeof to, "%s/%s/%s.png", g_card, COLL_DIR, t) < (int)sizeof to) {
+		if (lstat(to, &there) == 0 && (there.st_dev != its.st_dev || there.st_ino != its.st_ino))
+			fprintf(stderr, "coll: %s.png is there already, and %s.png stays\n", t, g_coll[i].name);
+		else if (rename(from, to) != 0)
+			fprintf(stderr, "coll: the picture of %s stays: %s\n", t, strerror(errno));
+	}
 	memcpy(g_coll[i].name, t, sizeof g_coll[i].name);
 	g_coll[i].file[0] = '\0';
 	qsort(g_coll, (size_t)g_n, sizeof *g_coll, by_name);

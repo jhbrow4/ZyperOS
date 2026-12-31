@@ -8,7 +8,6 @@
 #include "collect.h"
 #include "db.h"
 #include "gamedel_screen.h"
-#include "homesys.h"
 #include "menu_panel.h"
 #include "panel.h"
 #include "search.h"     /* sr_fold */
@@ -36,7 +35,7 @@ static bool found(int i, const system_cfg *s, const game_entry *g)
 {
 	char title[LIB_NAME * 2], name[LIB_NAME * 2];
 
-	if (!coll_filter(i)[0] || coll_without(i, game_system_folder(s, g), g->file)) return false;
+	if (!coll_filter(i)[0] || !shelf_is_game(s, g) || coll_without(i, game_system_folder(s, g), g->file)) return false;
 	sr_fold(g->title, title, sizeof title);
 	sr_fold(g->name, name, sizeof name);
 	return coll_matches(i, title, name);
@@ -381,13 +380,12 @@ static cq_id delete_cq(int c)
 
 bool collect_delete_ask(app *a, int c)
 {
-	char q[COLL_NAME + 512], name[COLL_NAME], tag[8], word[HOMESYS_WORD];
+	char q[COLL_NAME + 512], name[COLL_NAME];
 	cq_id id;
 
 	if (c < 0 || c >= coll_count()) return false;
 	id = delete_cq(c);
 	snprintf(name, sizeof name, "%s", coll_name(c));
-	coll_home_tag(c, tag, sizeof tag);
 	cq_text(id, q, sizeof q, name);
 	if (!confirm_ask(a, id, q) || !a->running) return false;
 	if (!coll_delete(c)) {
@@ -396,12 +394,6 @@ bool collect_delete_ask(app *a, int c)
 		return false;
 	}
 	fprintf(stderr, "coll: deleted %s\n", name);
-	/* Off on the home goes with it: a new one of its name starts on */
-	if (!homesys_shown(tag)) {
-		homesys_set(tag, true);
-		homesys_word(word, sizeof word);
-		db_set_str(db_dev(), HOMESYS_KEY, word);
-	}
 	return true;
 }
 
